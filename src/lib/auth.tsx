@@ -622,11 +622,17 @@ export function consumeUrlSession(): string | null {
   if (!access) return null
   const refresh = params.get('refresh_token') ?? ''
   const expiresIn = Number(params.get('expires_in') || '3600') || 3600
+  // GoTrue 的 /verify 回调 hash 里只有 access_token / refresh_token / expires_in / type，
+  // 通常**不带 email 参数**——若直接写空，设置页 / 左侧栏会把用户误判成「未登录」。
+  // 兜底：从 access_token 的 JWT payload 里解出 email（GoTrue 签发的 token 必带 email claim）。
+  const jwtEmail =
+    (decodeJwtPayload(access)?.email as string | undefined) ||
+    (decodeJwtPayload(access)?.user_metadata as Record<string, unknown> | undefined)?.email
   const s: Session = {
     access_token: access,
     refresh_token: refresh,
     expires_at: Date.now() + expiresIn * 1000,
-    email: params.get('email') || '',
+    email: typeof params.get('email') === 'string' && params.get('email') ? (params.get('email') as string) : (jwtEmail as string) || '',
   }
   // 邮件链接的会话**必定来自云端**（找回密码/邮箱确认只对云端发信），
   // 必须写进云端的存储位 `lw.auth.v1.cloud`。若沿用 writeSession()，它会按
