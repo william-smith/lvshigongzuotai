@@ -765,7 +765,14 @@ export async function authedFetch(input: string, init: RequestInit = {}, retried
     apikey: key,
     Authorization: `Bearer ${token ?? key}`,
   }
-  const res = await timedFetch(input, { ...init, headers })
+  // 网络异常 / 超时（AbortError）在这里翻译成中文，避免「signal is aborted without reason」
+  // 这类浏览器原生文案直接漏到界面（保存时间线/费用/案件时最常见）。
+  let res: Response
+  try {
+    res = await timedFetch(input, { ...init, headers })
+  } catch (e) {
+    throw netError(e)
+  }
   if (res.status === 401 || res.status === 403) {
     if (!retried) {
       const cur = readSession()?.access_token
