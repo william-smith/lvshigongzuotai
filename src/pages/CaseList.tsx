@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { Icon } from '../components/Icon'
 import { SortMenu, SortableTh, nextSort, type SortDir, type SortOption } from '../components/SortMenu'
 import { useViewPref } from '../lib/viewPrefs'
@@ -13,9 +13,16 @@ interface CaseView {
   filter: Filter
   sortKey: SortKey
   sortDir: SortDir
+  /** 当前页码（从案件详情返回时恢复，不跳回第 1 页） */
+  page: number
+  /** 搜索关键词（从案件详情返回时保留） */
+  q: string
 }
 
-const DEFAULTS: CaseView = { filter: 'all', sortKey: 'due', sortDir: 'asc' }
+const DEFAULTS: CaseView = { filter: 'all', sortKey: 'due', sortDir: 'asc', page: 1, q: '' }
+
+/** 滚动位置持久化键（独立于 useViewPref，因为 scrollTop 是瞬时值、且需要 DOM 恢复） */
+const SCROLL_KEY = 'lw.prefs.v1.cases.scroll'
 
 const SORT_OPTIONS: SortOption<SortKey>[] = [
   { key: 'due', label: '节点日期', defaultDir: 'asc' },
@@ -87,8 +94,43 @@ export function CaseList({
   onCreateCase: () => void
 }) {
   const { view, patch, reset, isDefault } = useViewPref<CaseView>('cases', DEFAULTS)
-  const [q, setQ] = useState('')
-  const [page, setPage] = useState(1)
+  const q = view.q
+  const page = view.page
+  const setPage = (p: number | ((prev: number) => number)) =>
+    patch({ page: typeof p === 'function' ? (p as (prev: number) => number)(view.page) : p })
+  const setQ = (k: string) => patch({ q: k })
+
+  /** 筛选 / 搜索 / 排序变化时，列表内容整体替换，滚动位置作废 → 归零并清掉持久化 */
+  const resetScroll = () => {
+    try {
+      localStorage.removeItem(SCROLL_KEY)
+    } catch {
+      /* ignore */
+    }
+    restoreScroll.current = 0
+    if (scrollRef.current) scrollRef.current.scrollTop = 0
+  }
+
+  // 滚动位置：容器 ref + 数据到位后恢复 scrollTop；滚动时实时写回 localStorage
+  const scrollRef = useRef<HTMLDivElement | null>(null)
+  const restoreScroll = useRef<number | null>(null)
+  if (restoreScroll.current === null) {
+    try {
+      restoreScroll.current = Number(localStorage.getItem(SCROLL_KEY)) || 0
+    } catch {
+      restoreScroll.current = 0
+    }
+  }
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el || restoreScroll.current === null) return
+    // 数据到位后再恢复；下一帧执行，等 DOM 真正铺满高度，否则 scrollTop 会被钳制回 0
+    const raf = requestAnimationFrame(() => {
+      el.scrollTop = restoreScroll.current ?? 0
+      restoreScroll.current = null
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [data])
 
   const rows = useMemo(() => {
     let r = data.cases
@@ -110,8 +152,8 @@ export function CaseList({
   const onSort = (key: SortKey) => {
     const opt = SORT_OPTIONS.find((o) => o.key === key)
     const n = nextSort(key, view.sortKey, view.sortDir, opt?.defaultDir ?? 'asc')
-    patch({ sortKey: n.key, sortDir: n.dir })
-    setPage(1)
+    patch({ sortKey: n.key, sortDir: n.dir, page: 1 })
+    resetScroll()
   }
 
   const chips: { key: Filter; label: string; n: number }[] = [
@@ -129,11 +171,21 @@ export function CaseList({
   ]
 
   const sortMenu = (
-    <SortMenu value={view.sortKey} dir={view.sortDir} options={SORT_OPTIONS} onChange={(k, d) => { patch({ sortKey: k, sortDir: d }); setPage(1) }} />
+    <SortMenu value={view.sortKey} dir={view.sortDir} options={SORT_OPTIONS} onChange={(k, d) => { patch({ sortKey: k, sortDir: d, page: 1 }); resetScroll() }} />
   )
 
   return (
-    <div className="flex-1 overflow-y-auto pb-20 md:pb-0">
+    <div
+      ref={scrollRef}
+      onScroll={(e) => {
+        try {
+          localStorage.setItem(SCROLL_KEY, String((e.currentTarget as HTMLDivElement).scrollTop))
+        } catch {
+          /* ignore */
+        }
+      }}
+      className="flex-1 overflow-y-auto pb-20 md:pb-0"
+    >
       {/* 顶栏 */}
       <div className="hidden md:flex h-14 items-center gap-4 px-6 bg-white border-b border-line sticky top-0 z-10">
         <h1 className="text-[15px] font-semibold shrink-0">案件台账</h1>
@@ -147,7 +199,8 @@ export function CaseList({
             value={q}
             onChange={(e) => {
               setQ(e.target.value)
-              setPage(1)
+              patch({ page: 1 })
+              resetScroll()
             }}
             placeholder="搜索委托人、案由"
             className="w-full h-9 pl-9 pr-3 rounded-lg border border-line bg-canvas text-sm outline-none focus:bg-white focus:border-brand"
@@ -181,8 +234,8 @@ export function CaseList({
               <button
                 key={c.key}
                 onClick={() => {
-                  patch({ filter: c.key })
-                  setPage(1)
+                  patch({ filter: c.key, page: 1 })
+                  resetScroll()
                 }}
                 className={`shrink-0 h-8 px-3 rounded-lg text-xs border ${
                   view.filter === c.key
@@ -198,7 +251,7 @@ export function CaseList({
             <button
               onClick={() => {
                 reset()
-                setPage(1)
+                resetScroll()
               }}
               className="hidden md:flex shrink-0 h-8 px-2.5 rounded-lg text-xs border border-line bg-white text-ink-3 hover:text-ink items-center gap-1"
             >
@@ -217,7 +270,8 @@ export function CaseList({
               value={q}
               onChange={(e) => {
                 setQ(e.target.value)
-                setPage(1)
+                patch({ page: 1 })
+                resetScroll()
               }}
               placeholder="搜索委托人、案由"
               className="w-full h-9 pl-9 pr-3 rounded-lg border border-line bg-white text-sm outline-none"
@@ -228,7 +282,7 @@ export function CaseList({
             <button
               onClick={() => {
                 reset()
-                setPage(1)
+                resetScroll()
               }}
               className="shrink-0 h-8 px-2 rounded-lg text-xs border border-line bg-white text-ink-3"
             >
