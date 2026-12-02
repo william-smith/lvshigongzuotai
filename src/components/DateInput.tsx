@@ -145,6 +145,8 @@ export function DateInput({
   const [view, setView] = useState(new Date(init.y, init.m - 1, 1))
   const [sel, setSel] = useState(new Date(init.y, init.m - 1, init.d))
   const [time, setTime] = useState(`${init.hh}:${init.mm}`)
+  // 面板视图：'calendar' 日历 / 'year' 选年 / 'month' 选月
+  const [panel, setPanel] = useState<'calendar' | 'year' | 'month'>('calendar')
 
   function openPicker() {
     const p = parse(value)
@@ -152,6 +154,7 @@ export function DateInput({
     setView(new Date(base.getFullYear(), base.getMonth(), 1))
     setSel(base)
     setTime(p ? `${p.hh}:${p.mm}` : '09:00')
+    setPanel('calendar')
     setOpen(true)
   }
 
@@ -208,79 +211,191 @@ export function DateInput({
             onMouseDown={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
-              <button
-                type="button"
-                onClick={() => setView(new Date(year, month - 1, 1))}
-                className="w-8 h-8 rounded-lg flex items-center justify-center text-ink-2 hover:bg-canvas text-lg"
-                aria-label="上个月"
-              >
-                ‹
-              </button>
-              <div className="text-sm font-medium">
-                {year} 年 {month + 1} 月
-              </div>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => setView(new Date(year, month + 1, 1))}
-                  className="w-8 h-8 rounded-lg flex items-center justify-center text-ink-2 hover:bg-canvas text-lg"
-                  aria-label="下个月"
-                >
-                  ›
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setOpen(false)}
-                  className="w-8 h-8 rounded-lg flex items-center justify-center text-ink-2 hover:bg-canvas text-lg"
-                  aria-label="关闭"
-                >
-                  ×
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-7 text-center text-2xs text-ink-3">
-              {WK.map((w) => (
-                <div key={w} className="py-1">
-                  {w}
-                </div>
-              ))}
-            </div>
-
-            <div className="grid grid-cols-7 gap-1">
-              {cells.map((d, i) => {
-                if (d == null) return <div key={'b' + i} />
-                const dayDate = new Date(year, month, d)
-                const isToday =
-                  dayDate.getFullYear() === today.getFullYear() &&
-                  dayDate.getMonth() === today.getMonth() &&
-                  dayDate.getDate() === today.getDate()
-                const isSel = `${year}-${month}-${d}` === selKey
-                return (
+              {panel === 'calendar' ? (
+                <>
                   <button
-                    key={d}
                     type="button"
-                    onClick={() => {
-                      const nd = new Date(year, month, d)
-                      setSel(nd)
-                      if (type === 'date') commit(nd, time)
-                    }}
-                    className={[
-                      'h-9 rounded-lg text-sm flex items-center justify-center',
-                      isSel
-                        ? 'bg-brand text-white font-medium'
-                        : isToday
-                          ? 'bg-brand/10 text-brand'
-                          : 'text-ink hover:bg-canvas',
-                    ].join(' ')}
+                    onClick={() => setView(new Date(year, month - 1, 1))}
+                    className="w-8 h-8 rounded-lg flex items-center justify-center text-ink-2 hover:bg-canvas text-lg"
+                    aria-label="上个月"
                   >
-                    {d}
+                    ‹
                   </button>
-                )
-              })}
+                  <div className="text-sm font-medium flex items-center gap-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setPanel('year')}
+                      className="px-1.5 py-0.5 rounded-md hover:bg-canvas"
+                    >
+                      {year} 年
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPanel('month')}
+                      className="px-1.5 py-0.5 rounded-md hover:bg-canvas"
+                    >
+                      {month + 1} 月
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setView(new Date(year, month + 1, 1))}
+                      className="w-8 h-8 rounded-lg flex items-center justify-center text-ink-2 hover:bg-canvas text-lg"
+                      aria-label="下个月"
+                    >
+                      ›
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setOpen(false)}
+                      className="w-8 h-8 rounded-lg flex items-center justify-center text-ink-2 hover:bg-canvas text-lg"
+                      aria-label="关闭"
+                    >
+                      ×
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setPanel('calendar')}
+                    className="w-8 h-8 rounded-lg flex items-center justify-center text-ink-2 hover:bg-canvas text-lg"
+                    aria-label="返回"
+                  >
+                    ‹
+                  </button>
+                  <div className="text-sm font-medium">
+                    {panel === 'year' ? '选择年份' : '选择月份'}
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setOpen(false)}
+                      className="w-8 h-8 rounded-lg flex items-center justify-center text-ink-2 hover:bg-canvas text-lg"
+                      aria-label="关闭"
+                    >
+                      ×
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
 
-            {type === 'datetime-local' && (
+            {panel === 'calendar' && (
+              <>
+                <div className="grid grid-cols-7 text-center text-2xs text-ink-3">
+                  {WK.map((w) => (
+                    <div key={w} className="py-1">
+                      {w}
+                    </div>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-7 gap-1">
+                  {cells.map((d, i) => {
+                    if (d == null) return <div key={'b' + i} />
+                    const dayDate = new Date(year, month, d)
+                    const isToday =
+                      dayDate.getFullYear() === today.getFullYear() &&
+                      dayDate.getMonth() === today.getMonth() &&
+                      dayDate.getDate() === today.getDate()
+                    const isSel = `${year}-${month}-${d}` === selKey
+                    return (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => {
+                          const nd = new Date(year, month, d)
+                          setSel(nd)
+                          if (type === 'date') commit(nd, time)
+                        }}
+                        className={[
+                          'h-9 rounded-lg text-sm flex items-center justify-center',
+                          isSel
+                            ? 'bg-brand text-white font-medium'
+                            : isToday
+                              ? 'bg-brand/10 text-brand'
+                              : 'text-ink hover:bg-canvas',
+                        ].join(' ')}
+                      >
+                        {d}
+                      </button>
+                    )
+                  })}
+                </div>
+              </>
+            )}
+
+            {panel === 'year' && (
+              <div className="grid grid-cols-4 gap-1.5 max-h-64 overflow-y-auto">
+                {(() => {
+                  const start = Math.floor(year / 12) * 12
+                  const arr: number[] = []
+                  for (let y = start; y < start + 12; y++) arr.push(y)
+                  return arr
+                })().map((y) => {
+                  const isCur = y === year
+                  return (
+                    <button
+                      key={y}
+                      type="button"
+                      onClick={() => {
+                        setView(new Date(y, month, 1))
+                        setPanel('month')
+                      }}
+                      className={[
+                        'h-10 rounded-lg text-sm flex items-center justify-center',
+                        isCur ? 'bg-brand text-white font-medium' : 'text-ink hover:bg-canvas',
+                      ].join(' ')}
+                    >
+                      {y} 年
+                    </button>
+                  )
+                })}
+                <button
+                  type="button"
+                  onClick={() => setView(new Date(year - 12, month, 1))}
+                  className="col-span-2 h-10 rounded-lg text-sm flex items-center justify-center text-ink-3 hover:bg-canvas"
+                >
+                  ‹ 上一年段
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setView(new Date(year + 12, month, 1))}
+                  className="col-span-2 h-10 rounded-lg text-sm flex items-center justify-center text-ink-3 hover:bg-canvas"
+                >
+                  下一年段 ›
+                </button>
+              </div>
+            )}
+
+            {panel === 'month' && (
+              <div className="grid grid-cols-3 gap-1.5">
+                {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => {
+                  const isCur = m === month + 1
+                  return (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => {
+                        setView(new Date(year, m - 1, 1))
+                        setPanel('calendar')
+                      }}
+                      className={[
+                        'h-11 rounded-lg text-sm flex items-center justify-center',
+                        isCur ? 'bg-brand text-white font-medium' : 'text-ink hover:bg-canvas',
+                      ].join(' ')}
+                    >
+                      {m} 月
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+
+            {type === 'datetime-local' && panel === 'calendar' && (
               <div className="flex items-center gap-5 pt-2 border-t border-line">
                 <span className="text-xs text-ink-2 shrink-0">时间</span>
                 <TimeWheel value={hh} max={23} unit="时" onCommit={(p) => setTime(p + ':' + mm)} />
@@ -288,33 +403,35 @@ export function DateInput({
               </div>
             )}
 
-            <div className="flex items-center gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => {
-                  onChange({ target: { value: '' } } as unknown as React.ChangeEvent<HTMLInputElement>)
-                  setOpen(false)
-                }}
-                className="h-9 px-3 rounded-lg border border-line text-sm text-ink-2"
-              >
-                清除
-              </button>
-              <div className="flex-1" />
-              <button
-                type="button"
-                onClick={() => setOpen(false)}
-                className="h-9 px-3 rounded-lg border border-line text-sm text-ink-2"
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                onClick={() => commit(sel, time)}
-                className="h-9 px-4 rounded-lg bg-brand text-white text-sm font-medium"
-              >
-                确定
-              </button>
-            </div>
+            {panel === 'calendar' && (
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onChange({ target: { value: '' } } as unknown as React.ChangeEvent<HTMLInputElement>)
+                    setOpen(false)
+                  }}
+                  className="h-9 px-3 rounded-lg border border-line text-sm text-ink-2"
+                >
+                  清除
+                </button>
+                <div className="flex-1" />
+                <button
+                  type="button"
+                  onClick={() => setOpen(false)}
+                  className="h-9 px-3 rounded-lg border border-line text-sm text-ink-2"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  onClick={() => commit(sel, time)}
+                  className="h-9 px-4 rounded-lg bg-brand text-white text-sm font-medium"
+                >
+                  确定
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}
