@@ -102,10 +102,22 @@ export const onRequest: PagesFunction = async (context) => {
     SUPABASE_URL?: string;
     SUPABASE_ANON_KEY?: string;
     SUPABASE_SERVICE_ROLE_KEY?: string;
+    SUPABASE_SECRET_KEYS?: string;
+    SUPABASE_PUBLISHABLE_KEYS?: string;
   };
   const supabase = env.SUPABASE_URL || 'https://eossyfugqwnpqdixmvyy.supabase.co';
   const anon = env.SUPABASE_ANON_KEY || '';
-  const svc = env.SUPABASE_SERVICE_ROLE_KEY || '';
+  // 优先读新 secret key（JSON 对象，按 name 取 default）；旧 service_role 变量作兼容兜底。
+  let svc = '';
+  try {
+    if (env.SUPABASE_SECRET_KEYS) {
+      const parsed = JSON.parse(env.SUPABASE_SECRET_KEYS) as Record<string, string>;
+      svc = parsed['default'] || '';
+    }
+  } catch {
+    /* 解析失败则回退旧变量 */
+  }
+  if (!svc) svc = env.SUPABASE_SERVICE_ROLE_KEY || '';
 
   const headers = { 'content-type': 'text/calendar; charset=utf-8', 'cache-control': 'no-store' };
   const key = new URL(context.request.url).searchParams.get('key') || '';
@@ -116,7 +128,7 @@ export const onRequest: PagesFunction = async (context) => {
     // 1) 校验订阅 key → 得 user_id（用 service_role 读 ical_tokens，绕过 RLS：anon 的 auth.uid() 为 null 会被 ical_self 策略拦截，导致永远查不到 user_id）
     const tokRes = await fetch(
       `${supabase}/rest/v1/ical_tokens?token_hash=eq.${hash}&revoked=eq.false&select=user_id`,
-      { headers: { apikey: svc, authorization: `Bearer ${svc}` } }
+      { headers: { apikey: svc } }
     );
     const tok = (await tokRes.json()) as Array<{ user_id: string }>;
     const uid = tok?.[0]?.user_id;
@@ -126,7 +138,7 @@ export const onRequest: PagesFunction = async (context) => {
     const casesRes = await fetch(
       `${supabase}/rest/v1/cases?user_id=eq.${uid}&stage_norm=eq.在办&next_due=not.is.null` +
         `&select=id,cause,client,next_due,next_action,remind_rules&order=next_due`,
-      { headers: { apikey: svc, authorization: `Bearer ${svc}` } }
+      { headers: { apikey: svc } }
     );
     const cases = (await casesRes.json()) as Array<{
       id: number;
@@ -141,7 +153,7 @@ export const onRequest: PagesFunction = async (context) => {
     const intsRes = await fetch(
       `${supabase}/rest/v1/intakes?user_id=eq.${uid}&next_due=not.is.null` +
         `&select=id,client,next_due,next_action,remind_rules&order=next_due`,
-      { headers: { apikey: svc, authorization: `Bearer ${svc}` } }
+      { headers: { apikey: svc } }
     );
     const intakes = (await intsRes.json()) as Array<{
       id: number;
