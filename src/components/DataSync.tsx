@@ -7,8 +7,8 @@ import { clearCloudBinding, cloudAccountEmail, cloudAccountUid, signInToCloud, u
 /**
  * 云端公开库 ↔ 自建库 的双向增量同步（仅 role=nas 的账号可见）。
  *
- * token（service_role）**只存在当前页面内存里，不写入 localStorage**——
- * 它有有效期、且是全表读写的钥匙，刷新即清空，避免长期留在浏览器里。
+ * token（云端新 secret key / NAS service_role）**只存在当前页面内存里，不写入 localStorage**——
+ * 它是全表读写的钥匙，刷新即清空，避免长期留在浏览器里。
  *
  * 自建库的地址与 anon key 来自本人在「设置→数据源」填写并保存在本机的内容，
  * **不进构建包**——公开产物里不会出现任何人的自建库地址。
@@ -83,7 +83,7 @@ export function DataSync() {
       return
     }
     if (!cloudToken.trim() || !nasToken.trim()) {
-      setErr('请填写两边的 service_role token（同步需要绕过 RLS 的全表读写权限）')
+      setErr('请填写两边的 token（云端 secret key、NAS service_role，同步需要绕过 RLS 的全表读写权限）')
       return
     }
     // 同步给云端行打「归属 uid」必须取自云端本人账号，不能用当前 NAS 会话的 uid，
@@ -133,7 +133,8 @@ export function DataSync() {
       <p className="text-xs text-ink-3 mb-4 leading-relaxed">
         按主键逐表比对，两边都有以<strong className="text-ink-2">较新</strong>的为准；判不出的记为「冲突」、两边不动。
         <br />
-        你只需填两边的 <strong className="text-ink-2">service_role token</strong>（apikey 已内置，token 仅存本页）。
+        你只需填两边的 token：云端填 <strong className="text-ink-2">secret key</strong>（`sb_secret_` 开头），NAS 填{' '}
+        <strong className="text-ink-2">service_role key</strong>（token 仅存本页）。
       </p>
 
       {/* 一次性绑定云端账号：同步需用云端 uid 标记归属，绑定后本机永久记住 */}
@@ -210,7 +211,7 @@ export function DataSync() {
           type={showTokens ? 'text' : 'password'}
           value={cloudToken}
           onChange={(e) => setCloudToken(e.target.value)}
-          placeholder="service_role token（Supabase 控制台 → Project settings → API）"
+          placeholder="secret key（sb_secret_ 开头 · Supabase 控制台 → Project settings → API keys）"
           autoComplete="off"
           className="mt-1.5 w-full h-9 px-3 rounded-lg border border-line bg-white text-xs text-ink outline-none focus:border-brand font-mono"
         />
@@ -441,8 +442,9 @@ export function DataSync() {
         <Icon name="shield" className="w-3.5 h-3.5 text-ink-3 mt-0.5 shrink-0" />
         <p className="text-[11px] text-ink-3 leading-relaxed">
           NAS token 取 <span className="font-mono">.env</span> 的{' '}
-          <span className="font-mono">SERVICE_ROLE_KEY</span>；云端在 Supabase 控制台{' '}
-          <span className="font-mono">Project Settings → API</span> 取
+          <span className="font-mono">SERVICE_ROLE_KEY</span>（旧 JWT，`eyJ` 开头）；云端填{' '}
+          <span className="font-mono">secret key</span>（`sb_secret_` 开头，Supabase 控制台{' '}
+          <span className="font-mono">Project Settings → API keys</span>）
         </p>
       </div>
     </div>

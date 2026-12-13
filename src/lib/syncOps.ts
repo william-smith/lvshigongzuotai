@@ -185,7 +185,27 @@ const CHUNK = 200
  */
 const SCOPED_TABLES = new Set<SyncTable>(['cases', 'intakes', 'vault_meta'])
 
+/**
+ * 新旧 key 智能区分（Supabase 新 API key 迁移，2026-12）：
+ *  - 新 key（`sb_publishable_` / `sb_secret_` 开头）是**非 JWT**，只能放 `apikey` 头，
+ *    不能放 `Authorization: Bearer`（Supabase 网关会直接拒掉），也不再需要单独 anon key；
+ *  - 旧 key（`eyJ` 开头的 JWT）仍走 `apikey` + `Authorization: Bearer` 双头，
+ *    anon key 只是 kong 白名单比对用、真正权限在 Bearer。
+ * 云端已迁移到新 secret key，NAS 自建栈仍是旧 JWT，两边都能正确适配。
+ */
+function isNewApiKey(tok: string): boolean {
+  return tok.startsWith('sb_publishable_') || tok.startsWith('sb_secret_')
+}
+
 function headers(ep: SyncEndpoint): Record<string, string> {
+  const tok = ep.token
+  if (isNewApiKey(tok)) {
+    // 新 key：本身就是鉴权凭证，直接放 apikey，不再发 Authorization 头
+    return {
+      apikey: tok,
+      'Content-Type': 'application/json',
+    }
+  }
   return {
     apikey: ep.anonKey || ep.token,
     Authorization: `Bearer ${ep.token}`,
