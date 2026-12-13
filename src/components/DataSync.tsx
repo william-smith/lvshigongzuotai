@@ -5,13 +5,8 @@ import { readCustom, normalizeRestBase } from '../lib/apiConfig'
 import { clearCloudBinding, cloudAccountEmail, cloudAccountUid, signInToCloud, useAuth } from '../lib/auth'
 
 /**
- * 云端公开库 ↔ 自建库 的双向增量同步（仅 role=nas 的账号可见）。
- *
- * token（云端新 secret key / NAS service_role）**只存在当前页面内存里，不写入 localStorage**——
- * 它是全表读写的钥匙，刷新即清空，避免长期留在浏览器里。
- *
- * 自建库的地址与 anon key 来自本人在「设置→数据源」填写并保存在本机的内容，
- * **不进构建包**——公开产物里不会出现任何人的自建库地址。
+ * 云端 ↔ NAS 双向增量同步（仅 role=nas 账号可见）。
+ * token 只存本页内存、不落盘；自建库地址来自「设置→数据源」本机保存，不进构建包。
  */
 
 const CLOUD_BASE = ((import.meta.env.VITE_API_BASE as string | undefined) ?? '').replace(/\/+$/, '')
@@ -133,7 +128,7 @@ export function DataSync() {
       <p className="text-xs text-ink-3 mb-4 leading-relaxed">
         按主键逐表比对，两边都有以<strong className="text-ink-2">较新</strong>的为准；判不出的记为「冲突」、两边不动。
         <br />
-        你只需填两边的 token：云端填 <strong className="text-ink-2">secret key</strong>（`sb_secret_` 开头），NAS 填{' '}
+        云端填 <strong className="text-ink-2">secret key</strong>，NAS 填{' '}
         <strong className="text-ink-2">service_role key</strong>（token 仅存本页）。
       </p>
 
@@ -211,7 +206,7 @@ export function DataSync() {
           type={showTokens ? 'text' : 'password'}
           value={cloudToken}
           onChange={(e) => setCloudToken(e.target.value)}
-          placeholder="secret key（sb_secret_ 开头 · Supabase 控制台 → Project settings → API keys）"
+          placeholder="sb_secret_ 开头的 secret key"
           autoComplete="off"
           className="mt-1.5 w-full h-9 px-3 rounded-lg border border-line bg-white text-xs text-ink outline-none focus:border-brand font-mono"
         />
@@ -237,7 +232,7 @@ export function DataSync() {
           type={showTokens ? 'text' : 'password'}
           value={nasToken}
           onChange={(e) => setNasToken(e.target.value)}
-          placeholder="service_role token（NAS 的 .env 里 SERVICE_ROLE_KEY）"
+          placeholder="NAS 的 .env 里 SERVICE_ROLE_KEY"
           autoComplete="off"
           className="mt-1.5 w-full h-9 px-3 rounded-lg border border-line bg-white text-xs text-ink outline-none focus:border-brand font-mono"
         />
@@ -441,10 +436,8 @@ export function DataSync() {
       <div className="mt-4 flex items-start gap-2 px-1">
         <Icon name="shield" className="w-3.5 h-3.5 text-ink-3 mt-0.5 shrink-0" />
         <p className="text-[11px] text-ink-3 leading-relaxed">
-          NAS token 取 <span className="font-mono">.env</span> 的{' '}
-          <span className="font-mono">SERVICE_ROLE_KEY</span>（旧 JWT，`eyJ` 开头）；云端填{' '}
-          <span className="font-mono">secret key</span>（`sb_secret_` 开头，Supabase 控制台{' '}
-          <span className="font-mono">Project Settings → API keys</span>）
+          云端 secret key 在控制台 <span className="font-mono">Project Settings → API keys</span> 获取；NAS 取{' '}
+          <span className="font-mono">.env</span> 的 <span className="font-mono">SERVICE_ROLE_KEY</span>
         </p>
       </div>
     </div>
