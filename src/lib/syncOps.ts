@@ -1,11 +1,12 @@
 /**
  * 云端 Supabase ↔ NAS 自建库 的双向增量同步。
  *
- * 走两边各自的 PostgREST：`apikey` + `Authorization: Bearer` 都用 **service_role**，
- * 这样才能绕过 RLS 读到全表、也能写入。token 由用户输入、不落盘（有有效期）。
+ * 只同步「本人自己的数据」，因此走两边各自的**登录态 JWT**（`apikey` + `Authorization: Bearer`），
+ * 由 RLS 自动隔离到 `user_id = auth.uid()`，不再使用 service_role / secret key 绕过 RLS。
+ * token 取自两边各自的登录会话（云端绑定账号 / NAS 当前账号），不落盘、有过期时间。
  *
  * 同步策略（保守、不丢数据）：
- *   1. 两边按主键 id 各拉一次全表（数据量小，1800 行级别）；
+ *   1. 两边按主键 id 各拉一次本人全表（数据量小，1800 行级别）；
  *   2. 只在一边的行 → 直接补到另一边；
  *   3. 两边都有 → 内容完全一致就跳过；不同则按更新时间列（updated_at）取新的覆盖旧的；
  *      所有业务表均已具备 updated_at（2026-10 起三张子表 contacts/timeline/expenses 也已补齐），
@@ -21,21 +22,17 @@ import { resolveApi } from './apiConfig'
 export interface SyncEndpoint {
   /** REST 基址，形如 https://xxx/rest/v1 */
   base: string
-  /** service_role token（用户输入，不持久化；建议用 NAS .env 的永久 SERVICE_ROLE_KEY） */
+  /** 该后端的登录态 access_token（JWT）。同步只读写自己的数据，靠 RLS 隔离，不再用 service_role/secret key。 */
   token: string
   /**
-   * 网关 apikey。kong 只做「apikey 是否在白名单」的字符串比对，
-   * 真正决定权限的是下面 Bearer 里的 JWT + 库的 RLS（这正是 Supabase 原生模型）。
-   * 因此这里固定用**公开的 anon key**（本来就编译进前端），动态 token 走 Bearer 即可，
-   * 无需把短期 token 登记进 kong 白名单。
+   * 网关 apikey：该后端的公开 key（云端 publishable / NAS anon），
+   * 只做 kong/apikey 白名单字符串比对，真正权限由上面 Bearer 的登录态 JWT + RLS 决定。
    */
   anonKey?: string
   /**
-   * 仅「多租户云端库」一侧需要填：只同步 user_id = 该 uid 的行。
-   *
-   * 为什么必须有：同步用 service_role，会**绕过 RLS**。云端库是所有律师共用的，
-   * 不带上自己的 uid 就会把别人的案件整表拉进你的自建库（隔离穿透）。
-   * 自建库是你自己的，全表都是本人的，因此**不要**给它设这个值。
+   * 云端侧归属 uid（= 云端登录账号的 uid）。RLS 下读已被 auth.uid() 自动隔离，
+   * 这里仅作「读时显式过滤」与「写时给根表打正确 user_id」的兜底，与登录态 uid 一致。
+   * 自建库是全表本人，不需要设。
    */
   scopeUid?: string
 }
@@ -186,26 +183,18 @@ const CHUNK = 200
 const SCOPED_TABLES = new Set<SyncTable>(['cases', 'intakes', 'vault_meta'])
 
 /**
- * 新旧 key 智能区分（Supabase 新 API key 迁移，2026-12）：
- *  - 新 key（`sb_publishable_` / `sb_secret_` 开头）是**非 JWT**，只能放 `apikey` 头，
- *    不能放 `Authorization: Bearer`（Supabase 网关会直接拒掉），也不再需要单独 anon key；
- *  - 旧 key（`eyJ` 开头的 JWT）仍走 `apikey` + `Authorization: Bearer` 双头，
- *    anon key 只是 kong 白名单比对用、真正权限在 Bearer。
- * 云端已迁移到新 secret key，NAS 自建栈仍是旧 JWT，两边都能正确适配。
+ * 同步请求头构造（登录态 + RLS，2026-12 改造）。
+ *
+ * 同步「只同步自己的数据」，因此不再用 service_role/secret key 绕过 RLS 做全表读写，
+ * 而是直接用**该后端自己的登录态 JWT**（access_token）+ 该后端的公开 anon/publishable key。
+ * RLS 自动把读写限定到 `user_id = auth.uid()`，天然隔离，无需 secret key。
+ *
+ * 头格式（Supabase 原生模型）：
+ *   apikey: 该后端公开 key（云端 publishable / NAS anon），只是网关白名单比对；
+ *   Authorization: Bearer <登录态 access_token>，真正决定权限（JWT 里的 sub + RLS）。
+ * 云端 secret key（sb_secret_）禁止用于浏览器，这里根本不会出现。
  */
-function isNewApiKey(tok: string): boolean {
-  return tok.startsWith('sb_publishable_') || tok.startsWith('sb_secret_')
-}
-
 function headers(ep: SyncEndpoint): Record<string, string> {
-  const tok = ep.token
-  if (isNewApiKey(tok)) {
-    // 新 key：本身就是鉴权凭证，直接放 apikey，不再发 Authorization 头
-    return {
-      apikey: tok,
-      'Content-Type': 'application/json',
-    }
-  }
   return {
     apikey: ep.anonKey || ep.token,
     Authorization: `Bearer ${ep.token}`,
@@ -349,7 +338,7 @@ async function deleteTomb(ep: SyncEndpoint, tbl: string, rowId: string): Promise
 /** 写入墓碑（把一端的删除记录补到另一端，使两端认知一致）
  *  @param ownerUid 该后端的归属 uid（云端=scopeUid，NAS=nasOwnerUid）。
  *  云端与 NAS 的 sync_tombstones 现均为 user_id NOT NULL（对齐云端多租户结构），
- *  必须显式带归属；service_role 下 auth.uid() 为 null，不能靠列默认值。 */
+ *  必须显式带归属（登录态下显式带 user_id 也正好满足 RLS 的 user_id=auth.uid()）。 */
 async function upsertTombs(
   ep: SyncEndpoint,
   items: Array<{ tbl: string; row_id: string; deleted_at: string }>,
@@ -411,7 +400,7 @@ function sampleUid(rows: Row[]): string | null {
 }
 
 /** 写入前兜底 user_id：缺失/为空时用目标库现有 uid 补上；
- *  service_role 下 auth.uid() 为 null，列默认值救不了，必须显式带值。
+ *  列默认值救不了，必须显式带值（登录态下显式带 user_id 也满足 RLS 的 user_id=auth.uid()）。
  *  force=true 时无视原值、强制覆盖为 uid（用于「云端行→NAS」——
  *  云端行带着云端 uid，必须改成 NAS 归属，不能保留外来的 uid 导致串味）。
  *  uid 仍缺失（空表且无样本）时只能删键交给默认值——若仍 NOT NULL 会在报错中显示列名。 */

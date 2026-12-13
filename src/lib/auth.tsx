@@ -213,8 +213,10 @@ function cloudAuth(): { authBase: string; key: string } {
 export async function signInToCloud(email: string, password: string): Promise<{ ok: boolean; error?: string }> {
   const { authBase, key } = cloudAuth()
   if (!authBase || !key) return { ok: false, error: '未配置云端公开库地址' }
-  // 前置自检：apikey 缺失/明显不完整时立刻说清楚，绝不能让它伪装成"密码不对"
-  if (!key.startsWith('eyJ')) {
+  // 前置自检：apikey 缺失时立刻说清楚，绝不能让它伪装成"密码不对"。
+  // 云端已迁移到 publishable key（sb_publishable_ 开头，非 JWT），旧判断 `startsWith('eyJ')` 会误伤，
+  // 这里改为只要非空即可（publishable 与旧 anon key 都合法）。
+  if (!key.trim()) {
     return { ok: false, error: '云端 apikey 配置异常（构建期 VITE_API_KEY 未正确注入），请联系维护者' }
   }
   try {
@@ -276,6 +278,25 @@ export function cloudAccountEmail(): string | null {
     if (!raw) return null
     const s2 = parse(raw)
     return s2?.email || null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 取云端会话的 access_token（供同步等需要「云端登录态」的场景使用）。
+ * 与 sessionTokenFor('cloud') 的区别：这里**校验是否已过期**——
+ * 过期返回 null，调用方据此提示「云端会话已过期，请重新绑定云端账号」。
+ * （云端会话目前无自动续期，同步前需确保它有效；过期只能重新登录绑定。）
+ */
+export function cloudAccessToken(): string | null {
+  try {
+    const raw = localStorage.getItem('lw.auth.v1.cloud')
+    if (!raw) return null
+    const s = parse(raw)
+    if (!s?.access_token) return null
+    if (s.expires_at && s.expires_at - Date.now() < 60_000) return null // 快过期/已过期
+    return s.access_token
   } catch {
     return null
   }

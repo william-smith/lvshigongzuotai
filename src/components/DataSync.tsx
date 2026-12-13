@@ -2,28 +2,33 @@ import { useRef, useState, type FormEvent } from 'react'
 import { Icon } from './Icon'
 import { runSync, type SyncReport, type TableSyncStat } from '../lib/syncOps'
 import { readCustom, normalizeRestBase } from '../lib/apiConfig'
-import { clearCloudBinding, cloudAccountEmail, cloudAccountUid, signInToCloud, useAuth } from '../lib/auth'
+import {
+  clearCloudBinding,
+  cloudAccessToken,
+  cloudAccountEmail,
+  cloudAccountUid,
+  sessionTokenFor,
+  signInToCloud,
+  useAuth,
+} from '../lib/auth'
 
 /**
  * 云端 ↔ NAS 双向增量同步（仅 role=nas 账号可见）。
- * token 只存本页内存、不落盘；自建库地址来自「设置→数据源」本机保存，不进构建包。
+ * 只同步本人自己的数据，走两边各自的登录态 JWT + RLS，无需手填 service_role/secret key。
+ * 自建库地址来自「设置→数据源」本机保存，不进构建包。
  */
 
 const CLOUD_BASE = ((import.meta.env.VITE_API_BASE as string | undefined) ?? '').replace(/\/+$/, '')
 
 /**
- * 网关 apikey：云端用构建内置的公开 anon key；自建库用本机保存的那条。
- * kong 只比对 apikey 是否在白名单，真正的权限由 Bearer 里的 JWT + 库 RLS 决定，
- * 因此动态签发的短期 token 走 Bearer 就能通过网关，不必登记进白名单。
+ * 网关 apikey：云端用构建内置的公开 publishable key；自建库用本机保存的 anon key。
+ * 只做网关白名单比对，真正的权限由 Bearer 里的登录态 JWT + RLS 决定。
  */
 const CLOUD_ANON = ((import.meta.env.VITE_API_KEY as string | undefined) ?? '').trim()
 
 export function DataSync() {
   const [cloudBase, setCloudBase] = useState(CLOUD_BASE)
-  const [cloudToken, setCloudToken] = useState('')
   const [nasBase, setNasBase] = useState(() => readCustom().base)
-  const [nasToken, setNasToken] = useState('')
-  const [showTokens, setShowTokens] = useState(false)
 
   const [running, setRunning] = useState(false)
   const [log, setLog] = useState<TableSyncStat[]>([])
@@ -77,15 +82,17 @@ export function DataSync() {
       setErr('两边的接口地址都不能为空')
       return
     }
-    if (!cloudToken.trim() || !nasToken.trim()) {
-      setErr('请填写两边的 token（云端 secret key、NAS service_role，同步需要绕过 RLS 的全表读写权限）')
+    // 云端：用绑定账号的登录态 token（RLS 隔离到自己的数据）。会话过期需重新绑定。
+    const cloudToken = cloudAccessToken()
+    const cloudUid = cloudAccountUid()
+    if (!cloudToken || !cloudUid) {
+      setErr('云端会话已过期，请先在上方「绑定你的云端账号」重新登录绑定。')
       return
     }
-    // 同步给云端行打「归属 uid」必须取自云端本人账号，不能用当前 NAS 会话的 uid，
-    // 否则写进云端的行主人是 NAS uid，切回云端登录后 RLS 按 auth.uid() 过滤会整批看不见。
-    const cloudUid = cloudAccountUid()
-    if (!cloudUid) {
-      setErr('请先在上方「绑定你的云端账号」——同步需要用云端 uid 标记归属。')
+    // NAS：用当前登录账号的 token。
+    const nasToken = sessionTokenFor('custom')
+    if (!nasToken) {
+      setErr('未登录 NAS 自建库，请先在设置里切到自建库并登录。')
       return
     }
     setRunning(true)
@@ -93,17 +100,15 @@ export function DataSync() {
     setReport(null)
     try {
       const r = await runSync(
-        // 云端是所有律师共用的多租户库：必须带上自己的 uid，只同步归属自己的行
+        // 云端多租户库：登录态 + RLS 已按 auth.uid() 隔离，scopeUid 作写库兜底归属
         {
           base: cloudBase,
-          token: cloudToken.trim(),
+          token: cloudToken,
           anonKey: CLOUD_ANON || undefined,
           scopeUid: cloudUid,
         },
-        // 自建库是本人独用，全表都是自己的，不做归属过滤。
-        // 基址强制归一化：手填漏 /rest/v1（或多写 /api）会打到反代的 HTML 页上，
-        // 表现为全部表报 `Unexpected token '<' … not valid JSON`。
-        { base: normalizeRestBase(nasBase), token: nasToken.trim(), anonKey: readCustom().key || undefined },
+        // 自建库本人独用，全表都是自己的；基址归一化避免漏 /rest/v1 打到反代 HTML
+        { base: normalizeRestBase(nasBase), token: nasToken, anonKey: readCustom().key || undefined },
         (s) => setLog((l) => [...l, s]),
       )
       setReport(r)
@@ -128,8 +133,7 @@ export function DataSync() {
       <p className="text-xs text-ink-3 mb-4 leading-relaxed">
         按主键逐表比对，两边都有以<strong className="text-ink-2">较新</strong>的为准；判不出的记为「冲突」、两边不动。
         <br />
-        云端填 <strong className="text-ink-2">secret key</strong>，NAS 填{' '}
-        <strong className="text-ink-2">service_role key</strong>（token 仅存本页）。
+        只同步<strong className="text-ink-2">你自己的数据</strong>，用两边登录账号鉴权，无需再填 key。
       </p>
 
       {/* 一次性绑定云端账号：同步需用云端 uid 标记归属，绑定后本机永久记住 */}
@@ -137,8 +141,8 @@ export function DataSync() {
         <form onSubmit={bindCloud} className="mb-4 rounded-lg border border-brand/30 bg-brand/5 p-4">
           <div className="text-xs font-medium text-ink-2 mb-1">先绑定你的云端账号（一次性）</div>
           <p className="text-2xs text-ink-3 leading-relaxed mb-3">
-            写入云端时要用你<strong className="text-ink-2">云端账号的 uid</strong> 标记归属，
-            否则切回云端后 RLS 会过滤掉这些行。登录一次即绑定，本机永久记住。
+            同步用你的<strong className="text-ink-2">云端登录态</strong>读写你自己的数据（受 RLS 保护）。
+            登录一次即绑定，会话过期后需重新绑定。
           </p>
           <input
             type="email"
@@ -202,14 +206,6 @@ export function DataSync() {
           placeholder="https://xxx.supabase.co/rest/v1"
           className="w-full h-9 px-3 rounded-lg border border-line bg-white text-xs text-ink outline-none focus:border-brand"
         />
-        <input
-          type={showTokens ? 'text' : 'password'}
-          value={cloudToken}
-          onChange={(e) => setCloudToken(e.target.value)}
-          placeholder="sb_secret_ 开头的 secret key"
-          autoComplete="off"
-          className="mt-1.5 w-full h-9 px-3 rounded-lg border border-line bg-white text-xs text-ink outline-none focus:border-brand font-mono"
-        />
       </div>
 
       {/* NAS 侧 */}
@@ -228,25 +224,7 @@ export function DataSync() {
           placeholder="https://你的反代域名/rest/v1"
           className="w-full h-9 px-3 rounded-lg border border-line bg-white text-xs text-ink outline-none focus:border-brand"
         />
-        <input
-          type={showTokens ? 'text' : 'password'}
-          value={nasToken}
-          onChange={(e) => setNasToken(e.target.value)}
-          placeholder="NAS 的 .env 里 SERVICE_ROLE_KEY"
-          autoComplete="off"
-          className="mt-1.5 w-full h-9 px-3 rounded-lg border border-line bg-white text-xs text-ink outline-none focus:border-brand font-mono"
-        />
       </div>
-
-      <label className="flex items-center gap-2 mt-3 text-2xs text-ink-3 select-none">
-        <input
-          type="checkbox"
-          checked={showTokens}
-          onChange={(e) => setShowTokens(e.target.checked)}
-          className="w-3.5 h-3.5 accent-[#1D4ED8]"
-        />
-        显示 token
-      </label>
 
       {!bothConfigured && (
         <div className="mt-3 rounded-lg bg-[#FFFAEB] border border-[#FEDF89] px-3 py-2 text-2xs text-warn leading-relaxed">
@@ -436,8 +414,7 @@ export function DataSync() {
       <div className="mt-4 flex items-start gap-2 px-1">
         <Icon name="shield" className="w-3.5 h-3.5 text-ink-3 mt-0.5 shrink-0" />
         <p className="text-[11px] text-ink-3 leading-relaxed">
-          云端 secret key 在控制台 <span className="font-mono">Project Settings → API keys</span> 获取；NAS 取{' '}
-          <span className="font-mono">.env</span> 的 <span className="font-mono">SERVICE_ROLE_KEY</span>
+          同步只用你自己的登录账号鉴权（受 RLS 保护），不接触任何 service_role / secret key。
         </p>
       </div>
     </div>
